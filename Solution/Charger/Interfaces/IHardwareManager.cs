@@ -10,6 +10,10 @@ namespace Charger.Interfaces
         void SetDisplayText(int line, int column, string text);
         bool ReadSensorStatus(int sensorAddress);
         void ClearDisplay();
-        void InitHardwareConnection(string ipaddress, ushort tcpPort, bool initGpio);
+
+        /// <summary>Defines one of the 8 custom characters (0 to 7) of the display.</summary>
+        void CreateDisplayCharacter(int number, byte[] rows);
+        bool WatchdogFault { get; }
+        void InitHardwareConnection(string ipaddress, ushort tcpPort, double watchdogSeconds, bool initGpio);
     }
 }

@@ -10,6 +10,9 @@ namespace Charger.Interfaces
         void SetLedStatus(ControlType led, bool isOn);
         void SetDisplayText(int line, int column, string text);
         void ClearDisplay();
+
+        /// <summary>Defines one of the 8 custom characters (0 to 7) of the display.</summary>
+        void CreateDisplayCharacter(int number, byte[] rows);
         bool GetDoorSensorStatus();
     }
 }

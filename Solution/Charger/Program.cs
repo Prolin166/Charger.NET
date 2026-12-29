@@ -1,8 +1,18 @@
-using Microsoft.AspNetCore.Hosting;
+﻿using Charger.Common;
+using Charger.Configuration;
+using Charger.FrontEnd.Connection;
+using Charger.Hardware;
+using Charger.Hardware.Connection;
+using Charger.Interfaces;
+using Charger.Logic;
+using Charger.Services;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using NLog.Web;
+using NLog.Extensions.Logging;
 using System;
+using System.IO;
 
 namespace Charger
 {
@@ -10,14 +20,13 @@ namespace Charger
     {
         public static void Main(string[] args)
         {
-            var logger = NLogBuilder.ConfigureNLog("nlog.config").GetCurrentClassLogger();
             try
             {
                 CreateHostBuilder(args).Build().Run();
             }
             catch (Exception ex)
             {
-                logger.Error(ex, "An error occurred during initialization.");
+                NLog.LogManager.GetCurrentClassLogger().Error(ex, "The charger could not be started.");
                 throw;
             }
             finally
@@ -28,14 +37,39 @@ namespace Charger
 
         public static IHostBuilder CreateHostBuilder(string[] args) =>
             Host.CreateDefaultBuilder(args)
-                .ConfigureWebHostDefaults(webBuilder =>
+                .ConfigureLogging(logging =>
                 {
-                    webBuilder.ConfigureLogging(logging =>
-                    {
-                        logging.ClearProviders();
-                    });
-                    webBuilder.UseStartup<Startup>();
-                    webBuilder.UseNLog();
-                });
+                    logging.ClearProviders();
+                    logging.AddConsole();
+                    logging.AddNLog(Path.Combine(AppContext.BaseDirectory, "nlog.config"));
+                })
+                .ConfigureServices(ConfigureServices);
+
+        private static void ConfigureServices(IServiceCollection services)
+        {
+            var configuration = new ConfigurationBuilder()
+                .SetBasePath(AppContext.BaseDirectory)
+                .AddXmlFile("config/ChargerConfig.xml", optional: false)
+                .Build();
+
+            services.Configure<GpioConfig>(configuration.GetSection("GpioConfig"));
+            services.Configure<WagoConfig>(configuration.GetSection("WagoConfig"));
+            services.Configure<ChargingConfig>(configuration.GetSection("LoadingConfig"));
+            services.Configure<MqttConfig>(configuration.GetSection("MqttConfig"));
+
+            // Longer than the charging process needs to switch off all relays.
+            services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(20));
+
+            services.AddSingleton<IConversionHelper, ConversionHelper>();
+            services.AddSingleton<IHardwareManager, HardwareManager>();
+            services.AddSingleton<IModbusProvider, ModbusProvider>();
+            services.AddSingleton<IGpioProvider, GpioProvider>();
+            services.AddSingleton<IChargerLogic, ChargerLogic>();
+            services.AddSingleton<IBatteryService, BatteryService>();
+            services.AddSingleton<IManagementService, ManagementService>();
+            services.AddSingleton<ISettingsService, SettingsService>();
+            services.AddSingleton<IMqttConnection, MqttConnection>();
+            services.AddHostedService<ChargerWorker>();
+        }
     }
 }

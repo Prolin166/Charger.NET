@@ -1,4 +1,7 @@
-﻿namespace Charger.Interfaces
+﻿using Charger.Enums;
+using System.Collections.Generic;
+
+namespace Charger.Interfaces
 {
     public interface IMqttConfig
     {
@@ -14,5 +17,6 @@
         string TopicBatteryTwo { get; set; }
         string TopicBatteryThree { get; set; }
         string TopicBatteryFour { get; set; }
+        IReadOnlyDictionary<BatteryType, string> GetBatteryTopics();
     }
 }

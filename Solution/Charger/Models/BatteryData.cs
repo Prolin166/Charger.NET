@@ -1,6 +1,6 @@
 ﻿using Charger.Models;
 
-namespace Charger.Domain.Models
+namespace Charger.Models
 {
     public class BatteryData
     {

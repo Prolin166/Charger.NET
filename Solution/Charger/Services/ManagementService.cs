@@ -26,6 +26,11 @@ namespace Charger.Services
             _hardwareManager.ClearDisplay();
         }
 
+        public void CreateDisplayCharacter(int number, byte[] rows)
+        {
+            _hardwareManager.CreateDisplayCharacter(number, rows);
+        }
+
         public void SetLedStatus(ControlType control, bool isOn)
         {
             Controls.TryGetValue(control, out ControlData controlConfig);

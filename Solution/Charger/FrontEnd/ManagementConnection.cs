@@ -1,101 +1,106 @@
-﻿using Charger.Enums;
+﻿using Charger.Common;
+using Charger.Enums;
 using Charger.Interfaces;
 using Charger.Models.Discoveries;
-using MQTTnet.Client;
-using Newtonsoft.Json;
+using MQTTnet;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Text;
-using System.Threading.Tasks;
 
-namespace Charger.MQTT
+namespace Charger.FrontEnd
 {
-    public class ManagementConnection : IConnection
+    /// <summary>Shows mode and settings in Home Assistant and executes its commands.</summary>
+    public class ManagementConnection : HomeAssistantConnection
     {
         private readonly IChargerLogic _chargingLogic;
         private readonly IMqttConnection _mqttConnectionService;
-        private readonly IMqttConfig _mqttConfig;
-        private SelectDiscovery _chargingStateDiscovery;
-        private NumberDiscovery _chargingLimitDiscovery;
-        private NumberDiscovery _chargingTimeDiscovery;
-        private BinarySensorDiscovery _doorSensorStatusDiscovery;
-        private BinarySensorDiscovery _processStatusDiscovery;
+        private readonly SelectDiscovery _chargingStateDiscovery;
+        private readonly NumberDiscovery _chargingLimitDiscovery;
+        private readonly NumberDiscovery _chargingTimeDiscovery;
+        private readonly BinarySensorDiscovery _doorSensorStatusDiscovery;
+        private readonly BinarySensorDiscovery _processStatusDiscovery;
+        private readonly ConcurrentDictionary<string, string> _lastCommands = new ConcurrentDictionary<string, string>();
 
-        public ManagementConnection(IChargerLogic chargingLogic, IMqttConnection mqttConnectionService, IMqttConfig mqttConfig)
+        /// <summary>Topics on which Home Assistant sends commands.</summary>
+        public IEnumerable<string> CommandTopics => new[] { _chargingStateDiscovery.command_topic, _chargingLimitDiscovery.command_topic, _chargingTimeDiscovery.command_topic };
+
+        public ManagementConnection(IChargerLogic chargingLogic, IMqttConnection mqttConnectionService, IMqttConfig mqttConfig) : base(mqttConnectionService)
         {
             _chargingLogic = chargingLogic;
             _mqttConnectionService = mqttConnectionService;
-            _mqttConfig = mqttConfig;
+
+            _chargingStateDiscovery = SelectDiscovery.GetHomeassistantDiscovery("Ladestatus", mqttConfig.TopicChargingState, mqttConfig.TopicChargingState + "01", new List<string> { "Conservation", "Observation", "Charging" });
+            _chargingLimitDiscovery = NumberDiscovery.GetHomeassistantDiscovery("Ladelimit", mqttConfig.TopicChargingLimit, UnitType.V, mqttConfig.TopicChargingLimit + "01", SettingLimits.MIN_CHARGING_LIMIT, SettingLimits.MAX_CHARGING_LIMIT, (float)0.1, DisplayType.Box);
+            _chargingTimeDiscovery = NumberDiscovery.GetHomeassistantDiscovery("Ladezeit", mqttConfig.TopicChargingTime, UnitType.s, mqttConfig.TopicChargingTime + "01", SettingLimits.MIN_CHARGING_TIME, SettingLimits.MAX_CHARGING_TIME, 1, DisplayType.Box);
+            _doorSensorStatusDiscovery = BinarySensorDiscovery.GetHomeassistantDiscovery("Türstatus", mqttConfig.TopicDoorSensorState, DeviceClassType.Door);
+            _processStatusDiscovery = BinarySensorDiscovery.GetHomeassistantDiscovery("Ladeprozess", mqttConfig.TopicProcessState, DeviceClassType.Battery_Charging);
+
+            AddEntity(mqttConfig.TopicChargingState, _chargingStateDiscovery);
+            AddEntity(mqttConfig.TopicChargingLimit, _chargingLimitDiscovery);
+            AddEntity(mqttConfig.TopicChargingTime, _chargingTimeDiscovery);
+            AddEntity(mqttConfig.TopicDoorSensorState, _doorSensorStatusDiscovery);
+            AddEntity(mqttConfig.TopicProcessState, _processStatusDiscovery);
         }
 
-        public void Init()
+        public override void Init()
         {
-            _chargingLogic.ChargingProcessParameterChanged += GetChargingProcessParameter;
-            _mqttConnectionService.ApplicationMessageReceivedEventHandler += MqttConnectionService_ApplicationMessageReceivedEventHandler;
-            InitChargingLogic();
+            _chargingLogic.ChargingProcessParameterChanged += (sender, e) => PublishChangedStates();
+            _mqttConnectionService.ApplicationMessageReceivedEventHandler += ExecuteCommand;
         }
 
-        private void MqttConnectionService_ApplicationMessageReceivedEventHandler(object sender, MqttApplicationMessageReceivedEventArgs e)
+        private void ExecuteCommand(object sender, MqttApplicationMessageReceivedEventArgs e)
         {
-            var payload = Encoding.Default.GetString(e.ApplicationMessage.PayloadSegment);
+            var topic = e.ApplicationMessage.Topic;
+            var payload = e.ApplicationMessage.ConvertPayloadToString() ?? "";
+            var retained = e.ApplicationMessage.Retain;
 
-            if (e.ApplicationMessage.Topic == _chargingStateDiscovery.command_topic)
-                _chargingLogic.ChargingStatus = (StatusType)Enum.Parse(typeof(StatusType), payload);
+            // The broker repeats the last command after every reconnect. It has been executed already,
+            // and the charger may have changed its state since then (door opened, time limit reached).
+            var isFirstCommand = !_lastCommands.TryGetValue(topic, out var lastCommand);
+            if (retained && !isFirstCommand && lastCommand == payload)
+                return;
+            _lastCommands[topic] = payload;
 
-            if (e.ApplicationMessage.Topic == _chargingLimitDiscovery.command_topic)
-                _chargingLogic.ChargingLimit = double.Parse(payload, new NumberFormatInfo() { NumberDecimalSeparator = "." });
+            if (topic == _chargingStateDiscovery.command_topic)
+            {
+                if (!Enum.TryParse(payload, out StatusType status) || !Enum.IsDefined(typeof(StatusType), status) || status == StatusType.None)
+                    return;
 
-            if (e.ApplicationMessage.Topic == _chargingTimeDiscovery.command_topic)
-                _chargingLogic.TimeToCharge = TimeSpan.FromSeconds(int.Parse(payload));
+                // Never resume unlimited charging from an old command after a restart.
+                if (retained && isFirstCommand && status == StatusType.Charging)
+                    status = StatusType.Conservation;
+
+                _chargingLogic.ChargingStatus = status;
+            }
+            else if (topic == _chargingLimitDiscovery.command_topic)
+            {
+                if (TryParseNumber(payload, out var limit) && SettingLimits.IsValidChargingLimit(limit))
+                    _chargingLogic.ChargingLimit = limit;
+            }
+            else if (topic == _chargingTimeDiscovery.command_topic)
+            {
+                if (TryParseNumber(payload, out var seconds) && SettingLimits.IsValidChargingTime(seconds))
+                    _chargingLogic.TimeToCharge = TimeSpan.FromSeconds(seconds);
+            }
         }
 
-        private void GetChargingProcessParameter(object sender, PropertyChangedEventArgs e)
+        private static bool TryParseNumber(string payload, out double value)
         {
-            _mqttConnectionService.PublishMessage(_chargingStateDiscovery.state_topic, _chargingLogic.ChargingStatus.ToString());
-            _mqttConnectionService.PublishMessage(_chargingTimeDiscovery.state_topic, _chargingLogic.TimeToCharge.TotalSeconds.ToString());
-            _mqttConnectionService.PublishMessage(_chargingLimitDiscovery.state_topic, _chargingLogic.ChargingLimit.ToString().Replace(',', '.'));
-            _mqttConnectionService.PublishMessage(_doorSensorStatusDiscovery.state_topic, _chargingLogic.DoorStatus == false ? "ON" : "OFF");
-            _mqttConnectionService.PublishMessage(_processStatusDiscovery.state_topic, _chargingLogic.ProcessInRunMode == true ? "ON" : "OFF");
+            return double.TryParse(payload, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
         }
 
-        public async Task PublishConfigurationMessage()
+        protected override IReadOnlyDictionary<string, string> GetCurrentStates()
         {
-            _chargingStateDiscovery = SelectDiscovery.GetHomeassistantDiscovery("Ladestatus", _mqttConfig.TopicChargingState, _mqttConfig.TopicChargingState + "01", new List<string> { "Conservation", "Observation", "Charging" });
-            _chargingLimitDiscovery = NumberDiscovery.GetHomeassistantDiscovery("Ladelimit", _mqttConfig.TopicChargingLimit, UnitType.V, _mqttConfig.TopicChargingLimit + "01", 8, 16, (float)0.1, DisplayType.Box);
-            _chargingTimeDiscovery = NumberDiscovery.GetHomeassistantDiscovery("Ladezeit", _mqttConfig.TopicChargingTime, UnitType.s, _mqttConfig.TopicChargingTime + "01", 1, 600, 1, DisplayType.Box);
-            _doorSensorStatusDiscovery = BinarySensorDiscovery.GetHomeassistantDiscovery("Türstatus", _mqttConfig.TopicDoorSensorState, DeviceClassType.Door);
-            _processStatusDiscovery = BinarySensorDiscovery.GetHomeassistantDiscovery("Ladeprozess", _mqttConfig.TopicProcessState, DeviceClassType.Battery_Charging);
-
-            await _mqttConnectionService.PublishMessage(_mqttConnectionService.HomeassistantConfigTopicFirst + _mqttConfig.TopicChargingState + _mqttConnectionService.HomeassistantConfigTopicLast, JsonConvert.SerializeObject(_chargingStateDiscovery));
-            await _mqttConnectionService.PublishMessage(_mqttConnectionService.HomeassistantConfigTopicFirst + _mqttConfig.TopicChargingLimit + _mqttConnectionService.HomeassistantConfigTopicLast, JsonConvert.SerializeObject(_chargingLimitDiscovery));
-            await _mqttConnectionService.PublishMessage(_mqttConnectionService.HomeassistantConfigTopicFirst + _mqttConfig.TopicChargingTime + _mqttConnectionService.HomeassistantConfigTopicLast, JsonConvert.SerializeObject(_chargingTimeDiscovery));
-            await _mqttConnectionService.PublishMessage(_mqttConnectionService.HomeassistantConfigTopicFirst + _mqttConfig.TopicDoorSensorState + _mqttConnectionService.HomeassistantConfigTopicLast, JsonConvert.SerializeObject(_doorSensorStatusDiscovery));
-            await _mqttConnectionService.PublishMessage(_mqttConnectionService.HomeassistantConfigTopicFirst + _mqttConfig.TopicProcessState + _mqttConnectionService.HomeassistantConfigTopicLast, JsonConvert.SerializeObject(_processStatusDiscovery));
-
-
-            await _mqttConnectionService.PublishMessage(_chargingStateDiscovery.availability.topic, "online");
-            await _mqttConnectionService.PublishMessage(_chargingStateDiscovery.state_topic, "Observation");
-
-            await _mqttConnectionService.PublishMessage(_chargingLimitDiscovery.availability.topic, "online");
-            await _mqttConnectionService.PublishMessage(_chargingLimitDiscovery.state_topic, "8,5");
-
-            await _mqttConnectionService.PublishMessage(_chargingTimeDiscovery.availability.topic, "online");
-            await _mqttConnectionService.PublishMessage(_chargingTimeDiscovery.state_topic, "35");
-
-            await _mqttConnectionService.PublishMessage(_doorSensorStatusDiscovery.availability.topic, "online");
-            await _mqttConnectionService.PublishMessage(_doorSensorStatusDiscovery.state_topic, "OFF");
-
-            await _mqttConnectionService.PublishMessage(_processStatusDiscovery.availability.topic, "online");
-            await _mqttConnectionService.PublishMessage(_processStatusDiscovery.state_topic, "OFF");
-        }
-
-        private void InitChargingLogic()
-        {
-            _chargingLogic.ChargingLimit = 8.8;
-            _chargingLogic.ChargingStatus = StatusType.Observation;
-            _chargingLogic.TimeToCharge = new TimeSpan(0, 0, 0, 30);
+            return new Dictionary<string, string>
+            {
+                { _chargingStateDiscovery.state_topic, _chargingLogic.ChargingStatus.ToString() },
+                { _chargingTimeDiscovery.state_topic, _chargingLogic.TimeToCharge.TotalSeconds.ToString(CultureInfo.InvariantCulture) },
+                { _chargingLimitDiscovery.state_topic, _chargingLogic.ChargingLimit.ToString(CultureInfo.InvariantCulture) },
+                { _doorSensorStatusDiscovery.state_topic, _chargingLogic.DoorStatus ? "OFF" : "ON" },
+                { _processStatusDiscovery.state_topic, _chargingLogic.ProcessInRunMode ? "ON" : "OFF" }
+            };
         }
     }
 }

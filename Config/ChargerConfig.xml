@@ -16,14 +16,20 @@
 	<LoadingConfig>
 		<InactiveLimitVoltage>0.00</InactiveLimitVoltage>
 		<ActiveLimitVoltage>8.00</ActiveLimitVoltage>
+		<MaxChargingMinutes>75</MaxChargingMinutes>
+		<MaxPlausibleVoltage>16.00</MaxPlausibleVoltage>
+		<MaxVoltageDeviation>0.50</MaxVoltageDeviation>
+		<RestSeconds>45</RestSeconds>
+		<MaxHoursWithoutLimit>12</MaxHoursWithoutLimit>
+		<RechargeVoltage>12.80</RechargeVoltage>
+		<TopUpHours>12</TopUpHours>
+		<DeepDischargeVoltage>10.50</DeepDischargeVoltage>
+		<RestingVoltageMinutes>60</RestingVoltageMinutes>
 	</LoadingConfig>
 	<WagoConfig>
 		<IpAddress>xXIPAddressXx</IpAddress>
 		<Port>502</Port>
-		<ChargingSwitch>
-			<StartAddress>0x00</StartAddress>
-			<AddressLength>0x01</AddressLength>
-		</ChargingSwitch>
+		<WatchdogSeconds>10</WatchdogSeconds>
 		<BatteryOne>
 			<BatteryName>BatteryOne</BatteryName>
 			<MeasureResistance>100.2</MeasureResistance>
@@ -74,7 +80,7 @@
 		</BatteryFour>
 	</WagoConfig>
 	<GpioConfig>
-		<InitGpio>false</InitGpio>
+		<InitGpio>true</InitGpio>
 		<DoorSensor>
 			<ControlName>DoorSensor</ControlName>
 			<ControlAddress>18</ControlAddress>

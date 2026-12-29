@@ -5,6 +5,9 @@
         None,
         Voltage,
         Door,
-        Battery_Charging
+        Battery_Charging,
+        Problem,
+        Timestamp,
+        Duration
     }
 }

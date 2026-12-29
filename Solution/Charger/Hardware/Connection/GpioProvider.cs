@@ -2,6 +2,7 @@
 using Iot.Device.CharacterLcd;
 using Iot.Device.Pcx857x;
 using System;
+using System.Collections.Generic;
 using System.Device.Gpio;
 using System.Device.I2c;
 
@@ -17,8 +18,19 @@ namespace Charger.Hardware.Connection
         private Lcd2004 _lcdDisplay;
         private bool _initGpio;
 
-        public GpioController LcdController { get; set; }
-        public GpioController GpioController { get; set; }
+        // Used by the charging process and by commands from Home Assistant at the same time.
+        private readonly object _lock = new object();
+
+        private GpioController _lcdController;
+        private GpioController _gpioController;
+
+        // Position on the 40-pin header of the Raspberry Pi, as used in ChargerConfig.xml, to GPIO number.
+        private static readonly Dictionary<int, int> GPIO_NUMBERS = new Dictionary<int, int>
+        {
+            { 3, 2 }, { 5, 3 }, { 7, 4 }, { 8, 14 }, { 10, 15 }, { 11, 17 }, { 12, 18 }, { 13, 27 }, { 15, 22 },
+            { 16, 23 }, { 18, 24 }, { 19, 10 }, { 21, 9 }, { 22, 25 }, { 23, 11 }, { 24, 8 }, { 26, 7 }, { 27, 0 },
+            { 28, 1 }, { 29, 5 }, { 31, 6 }, { 32, 12 }, { 33, 13 }, { 35, 19 }, { 36, 16 }, { 37, 26 }, { 38, 20 }, { 40, 21 }
+        };
 
         public void InitGpio(bool initGpio)
         {
@@ -27,54 +39,85 @@ namespace Charger.Hardware.Connection
             {
                 _i2cDevice = I2cDevice.Create(new I2cConnectionSettings(BUS_ID, DEVICE_ADDRESS));
                 _gpioDriver = new Pcf8574(_i2cDevice);
-                LcdController = new GpioController(PinNumberingScheme.Logical, _gpioDriver);
+                _lcdController = new GpioController(_gpioDriver);
                 _lcdDisplay = CreateLcdPanel();
                 _lcdDisplay.BlinkingCursorVisible = false;
                 _lcdDisplay.UnderlineCursorVisible = false;
-                GpioController = new GpioController(PinNumberingScheme.Board);
+                _gpioController = new GpioController();
             }
         }
 
         public void ShowTextOnDisplay(int line, int column, string text)
         {
-            if (_initGpio)
+            lock (_lock)
             {
-                _lcdDisplay.SetCursorPosition(column, line);
-                _lcdDisplay.Write(text);
-                Console.WriteLine($"Line = {line}; Column = {column}; Text = {text}");
+                if (_initGpio)
+                {
+                    _lcdDisplay.SetCursorPosition(column, line);
+                    _lcdDisplay.Write(text);
+                }
             }
         }
 
         public void ClearDisplay()
         {
-            _lcdDisplay.Clear();
+            lock (_lock)
+            {
+                if (_initGpio)
+                    _lcdDisplay.Clear();
+            }
+        }
+
+        public void CreateDisplayCharacter(int number, byte[] rows)
+        {
+            lock (_lock)
+            {
+                if (_initGpio)
+                    _lcdDisplay.CreateCustomCharacter(number, rows);
+            }
         }
 
         public void SwitchGpioPin(int pinNumber, bool status)
         {
-            if (_initGpio)
+            lock (_lock)
             {
-                var pinStatus = (status) ? PinValue.High : PinValue.Low;
-                GpioController.OpenPin(pinNumber, PinMode.Output);
-                GpioController.Write(pinNumber, pinStatus);
-                GpioController.ClosePin(pinNumber);
-                Console.WriteLine($"PinNumber = {pinNumber} = {pinStatus}");
+                if (_initGpio)
+                {
+                    var pinStatus = (status) ? PinValue.High : PinValue.Low;
+                    _gpioController.Write(OpenPin(pinNumber, PinMode.Output), pinStatus);
+                }
             }
         }
 
         public bool ReadGpioStatus(int pinNumber)
         {
-            bool gpioHigh = false;
-            if (_initGpio)
+            lock (_lock)
             {
-                GpioController.OpenPin(pinNumber, PinMode.InputPullDown);
-                var pinStatus = GpioController.Read(pinNumber);
-                gpioHigh = pinStatus == PinValue.High;
-                GpioController.ClosePin(pinNumber);
-                Console.WriteLine($"PinNumber = {pinNumber} = {pinStatus}");
-            }
+                bool gpioHigh = false;
+                if (_initGpio)
+                {
+                    var pinStatus = _gpioController.Read(OpenPin(pinNumber, PinMode.InputPullDown));
+                    gpioHigh = pinStatus == PinValue.High;
+                }
 
-            return gpioHigh;
+                return gpioHigh;
+            }
+        }
+
+        // Pins stay open, because closing a pin may switch off its output.
+        private int OpenPin(int headerPosition, PinMode mode)
+        {
+            var gpioNumber = GetGpioNumber(headerPosition);
+            if (!_gpioController.IsPinOpen(gpioNumber))
+                _gpioController.OpenPin(gpioNumber, mode);
+            return gpioNumber;
+        }
+
+        public static int GetGpioNumber(int headerPosition)
+        {
+            if (GPIO_NUMBERS.TryGetValue(headerPosition, out var gpioNumber))
+                return gpioNumber;
+            throw new ArgumentOutOfRangeException(nameof(headerPosition), headerPosition, "This pin of the Raspberry Pi is not a GPIO pin.");
         }
 
         private Lcd2004 CreateLcdPanel()
@@ -85,7 +128,7 @@ namespace Charger.Hardware.Connection
             backlightPin: 3,
             backlightBrightness: 0.1f,
             readWritePin: 1,
-            controller: LcdController);
+            controller: _lcdController);
         }
     }
 }

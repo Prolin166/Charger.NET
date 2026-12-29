@@ -5,6 +5,8 @@ VisualStudioVersion = 17.1.32328.378
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Charger", "Charger\Charger.csproj", "{50D2A8CA-73E4-4721-BB34-91C64E0C3987}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Charger.Tests", "Charger.Tests\Charger.Tests.csproj", "{3E2A06A0-0320-473D-B9E5-C98D54B4C973}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -15,6 +17,10 @@ Global
 		{50D2A8CA-73E4-4721-BB34-91C64E0C3987}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{50D2A8CA-73E4-4721-BB34-91C64E0C3987}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{50D2A8CA-73E4-4721-BB34-91C64E0C3987}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3E2A06A0-0320-473D-B9E5-C98D54B4C973}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3E2A06A0-0320-473D-B9E5-C98D54B4C973}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3E2A06A0-0320-473D-B9E5-C98D54B4C973}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3E2A06A0-0320-473D-B9E5-C98D54B4C973}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

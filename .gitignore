@@ -387,3 +387,5 @@ FodyWeavers.xsd
 .idea/
 *.sln.iml
 © 2021 GitHub, Inc.
+# Real configuration with passwords and address of the Raspberry Pi
+/Deploy/local/

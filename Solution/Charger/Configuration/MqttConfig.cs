@@ -1,4 +1,6 @@
-﻿using Charger.Interfaces;
+﻿using Charger.Enums;
+using Charger.Interfaces;
+using System.Collections.Generic;
 
 namespace Charger.Configuration
 {
@@ -16,5 +18,13 @@ namespace Charger.Configuration
         public string TopicBatteryTwo { get; set; }
         public string TopicBatteryThree { get; set; }
         public string TopicBatteryFour { get; set; }
+
+        public IReadOnlyDictionary<BatteryType, string> GetBatteryTopics() => new Dictionary<BatteryType, string>
+        {
+            { BatteryType.BatteryOne, TopicBatteryOne },
+            { BatteryType.BatteryTwo, TopicBatteryTwo },
+            { BatteryType.BatteryThree, TopicBatteryThree },
+            { BatteryType.BatteryFour, TopicBatteryFour }
+        };
     }
 }

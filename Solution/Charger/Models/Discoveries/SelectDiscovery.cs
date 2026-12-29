@@ -15,7 +15,7 @@ namespace Charger.Models.Discoveries
                 command_topic = $"{basetopic}/set",
                 state_topic = $"{basetopic}/state",
                 unique_id = uniqueId,
-                availability = new Availability($"{basetopic}/availability"),
+                availability = new Availability(),
                 retain = true,
                 options = options,
                 device = new Device()

@@ -25,7 +25,7 @@ namespace Charger.Models.Discoveries
                 max = max,
                 step = step,
                 mode = mode.ToString().ToLower(),
-                availability = new Availability($"{basetopic}/availability"),
+                availability = new Availability(),
                 retain = true,
                 device = new Device()
             };

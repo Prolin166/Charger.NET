@@ -1,119 +1,48 @@
 ﻿using Charger.Interfaces;
 using Charger.Models;
-using Microsoft.Extensions.Logging;
 using System;
 
 namespace Charger.Hardware
 {
     public class HardwareManager : IHardwareManager
     {
-        private IModbusProvider _modbusProvider;
-        private IGpioProvider _gpioProvider;
-        private IGuidHelper _guidHelper;
-        private IConversionHelper _conversionHelper;
-        private ILogger<HardwareManager> _logger;
+        private readonly IModbusProvider _modbusProvider;
+        private readonly IGpioProvider _gpioProvider;
+        private readonly IConversionHelper _conversionHelper;
 
-        public HardwareManager(IModbusProvider modbusProvider,
-                                IGpioProvider gpioProvider,
-                                IGuidHelper guidHelper,
-                                IConversionHelper conversionHelper,
-                                ILogger<HardwareManager> logger)
+        public bool WatchdogFault => _modbusProvider.WatchdogFault;
+
+        public HardwareManager(IModbusProvider modbusProvider, IGpioProvider gpioProvider, IConversionHelper conversionHelper)
         {
             _modbusProvider = modbusProvider;
             _gpioProvider = gpioProvider;
-            _guidHelper = guidHelper;
             _conversionHelper = conversionHelper;
-            _logger = logger;
+        }
+
+        public void InitHardwareConnection(string ipaddress, ushort tcpPort, double watchdogSeconds, bool initGpio)
+        {
+            _modbusProvider.InitConnection(ipaddress, tcpPort, watchdogSeconds);
+            _gpioProvider.InitGpio(initGpio);
         }
 
         public double MeasureBatteryVoltage(WagoPort address, double measureResistance)
         {
-            try
-            {
-                int numDataBytes = 2;
-                byte[] data = _modbusProvider.ReadAnalogInput(_guidHelper.CreateGuidAsUShort(), address.StartAddress, address.AddressLength, numDataBytes);
-                Array.Reverse(data);
-                double voltage = _conversionHelper.ConvertBytesToVoltage(data);
-                voltage = _conversionHelper.CalculateOriginalVoltage(voltage, measureResistance);
-                return voltage;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex.ToString());
-                throw;
-            }
+            var data = _modbusProvider.ReadAnalogInput(address.StartAddress, address.AddressLength);
+            Array.Reverse(data);
+            var voltage = _conversionHelper.ConvertBytesToVoltage(data);
+            return _conversionHelper.CalculateOriginalVoltage(voltage, measureResistance);
         }
 
-        public void SwitchRelay(WagoPort address, bool state)
-        {
-            try
-            {
-                int numRes = 2;
-                byte[] val = _modbusProvider.WriteSingleDigitalOutput(_guidHelper.CreateGuidAsUShort(), address.StartAddress, state, numRes);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex.ToString());
-                throw;
-            }
-        }
+        public void SwitchRelay(WagoPort address, bool state) => _modbusProvider.WriteDigitalOutput(address.StartAddress, state);
 
-        public void SwitchLed(bool state, int ledAddress)
-        {
-            try
-            {
-                _gpioProvider.SwitchGpioPin(ledAddress, state);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex.ToString());
-                throw;
-            }
-        }
+        public void SwitchLed(bool state, int ledAddress) => _gpioProvider.SwitchGpioPin(ledAddress, state);
 
-        public void SetDisplayText(int line, int column, string text)
-        {
-            try
-            {
-                _gpioProvider.ShowTextOnDisplay(line, column, text);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex.ToString());
-                throw;
-            }
-        }
+        public void SetDisplayText(int line, int column, string text) => _gpioProvider.ShowTextOnDisplay(line, column, text);
 
-        public bool ReadSensorStatus(int sensorAddress)
-        {
-            try
-            {
-                return _gpioProvider.ReadGpioStatus(sensorAddress);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex.ToString());
-                throw;
-            }
-        }
+        public void ClearDisplay() => _gpioProvider.ClearDisplay();
 
-        public void ClearDisplay()
-        {
-            _gpioProvider.ClearDisplay();
-        }
+        public void CreateDisplayCharacter(int number, byte[] rows) => _gpioProvider.CreateDisplayCharacter(number, rows);
 
-        public void InitHardwareConnection(string ipaddress, ushort tcpPort, bool initGpio)
-        {
-            try
-            {
-                _modbusProvider.InitConnection(ipaddress, tcpPort);
-                _gpioProvider.InitGpio(initGpio);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex.ToString());
-                throw;
-            }
-        }
+        public bool ReadSensorStatus(int sensorAddress) => _gpioProvider.ReadGpioStatus(sensorAddress);
     }
 }

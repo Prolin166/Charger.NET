@@ -1,0 +1,10 @@
+[Unit]
+Description=Charger-Service
+
+[Service]
+ExecStart=/home/pi/Charger/Charger
+WorkingDirectory=/home/pi/Charger
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
